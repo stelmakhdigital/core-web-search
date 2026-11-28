@@ -22,6 +22,11 @@ import type { EngineSearchResult, SearchEngine } from './engines/types.ts'
 /** Stable id this provider registers under. */
 export const MULTI_SEARCH_PROVIDER_ID = 'multi'
 
+/** Whether an engine runs on this machine (it then gets the short cooldown). */
+function engineIsLocal(engine: SearchEngine | undefined): boolean {
+  return engine?.isLocal?.() ?? false
+}
+
 /** Provider options (built by the plugin's `apply`). */
 export interface MultiSearchProviderOptions {
   /** Ordered engine ids to consider (already filtered to built engines). */
@@ -194,7 +199,7 @@ export class MultiSearchProvider {
         errors.push(`${id}: no results`)
       } catch (error: unknown) {
         if (signal.aborted) throw toWebError(error, 'web search aborted')
-        this.cooldown.recordFailure(id)
+        this.cooldown.recordFailure(id, engineIsLocal(engine))
         errors.push(`${id}: ${errorMessage(error)}`)
       }
     }
@@ -221,7 +226,7 @@ export class MultiSearchProvider {
         else errors.push(`${id}: no results`)
       } else {
         if (signal.aborted) throw toWebError(outcome.reason, 'web search aborted')
-        this.cooldown.recordFailure(id)
+        this.cooldown.recordFailure(id, engineIsLocal(this.options.engineById.get(id)))
         errors.push(`${id}: ${errorMessage(outcome.reason)}`)
       }
     })

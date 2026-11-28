@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { reciprocalRankFuse } from '../src/search/rrf.ts'
 import { EngineCooldown } from '../src/search/cooldown.ts'
 import { RateLimiter } from '../src/search/rate-limit.ts'
-import { normalizeUrl } from '../src/search/url.ts'
+import { normalizeUrl, isLoopbackUrl } from '../src/search/url.ts'
 
 describe('reciprocalRankFuse (RRF)', () => {
   it('ranks consensus documents above single-engine ones', () => {
@@ -72,6 +72,20 @@ describe('EngineCooldown (exponential backoff)', () => {
     t = 1000
     expect(cd.remainingMs('x')).toBe(0)
     expect(cd.isCoolingDown('x')).toBe(false)
+  })
+
+  it('a loopback engine uses the short budget (1 s base, 5 s cap), not the public one', () => {
+    let t = 0
+    const cd = new EngineCooldown({ baseMs: 30_000, maxMs: 3_600_000, now: () => t })
+    cd.recordFailure('searxng', true)
+    expect(cd.remainingMs('searxng')).toBe(1_000)
+    t = 1_000
+    cd.recordFailure('searxng', true)
+    expect(cd.remainingMs('searxng')).toBe(2_000)
+    for (let i = 0; i < 5; i++) cd.recordFailure('searxng', true)
+    expect(cd.remainingMs('searxng')).toBe(5_000) // capped, never the 1 h public ceiling
+    cd.recordFailure('ddg')
+    expect(cd.remainingMs('ddg')).toBe(30_000) // public engines keep the configured backoff
   })
 })
 
@@ -151,6 +165,21 @@ describe('RateLimiter (token bucket)', () => {
     controller.abort()
     const error = await limiter.acquire(controller.signal).catch((e: unknown) => e)
     expect((error as DOMException).name).toBe('AbortError')
+  })
+})
+
+describe('isLoopbackUrl', () => {
+  it('accepts localhost, ::1 and the whole 127.0.0.0/8 range', () => {
+    expect(isLoopbackUrl('http://localhost:8080')).toBe(true)
+    expect(isLoopbackUrl('http://127.0.0.1:8080/')).toBe(true)
+    expect(isLoopbackUrl('http://127.9.9.9:11434')).toBe(true)
+    expect(isLoopbackUrl('http://[::1]:8080')).toBe(true)
+  })
+
+  it('rejects remote and unparseable endpoints', () => {
+    expect(isLoopbackUrl('https://searx.example/search')).toBe(false)
+    expect(isLoopbackUrl('http://127.example.com')).toBe(false)
+    expect(isLoopbackUrl('not a url')).toBe(false)
   })
 })
 

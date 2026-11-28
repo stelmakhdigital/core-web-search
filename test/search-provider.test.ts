@@ -21,9 +21,9 @@ function closedPort(): Promise<number> {
 }
 
 const UA = 'test-agent/1.0'
-function makeEngine(id: string, impl?: (query: string, maxResults: number) => Promise<{ sources: SearchSource[] }>) {
+function makeEngine(id: string, impl?: (query: string, maxResults: number) => Promise<{ sources: SearchSource[] }>, isLocal?: () => boolean) {
   const search = vi.fn(impl ?? (async () => ({ sources: [{ url: `https://${id}.example/` }] })))
-  return { id, available: () => true, search }
+  return { id, available: () => true, search, ...(isLocal ? { isLocal } : {}) }
 }
 
 function makeStore(): WebStore {
@@ -33,7 +33,7 @@ function makeStore(): WebStore {
   } as unknown as WebStore
 }
 
-function makeProvider(engineIds: readonly string[], engineById: Map<string, ReturnType<typeof makeEngine>>) {
+function makeProvider(engineIds: readonly string[], engineById: Map<string, ReturnType<typeof makeEngine>>, cooldownBaseMs = 1000) {
   return new MultiSearchProvider({
     engines: engineIds,
     mode: 'fallback',
@@ -46,7 +46,7 @@ function makeProvider(engineIds: readonly string[], engineById: Map<string, Retu
     searchCacheTtlMs: 1000,
     pageCacheTtlMs: 1000,
     timeoutMs: 10_000,
-    cooldownBaseMs: 1000,
+    cooldownBaseMs,
     cooldownMaxMs: 4000,
     enrichOptions: {} as never,
   })
@@ -89,7 +89,7 @@ describe('SearXNG fast fail (closed port)', () => {
       maxSerpBytes: 1_000_000,
       blockedDomains: [],
     })
-    const searxng = makeEngine('searxng', (q, m) => real.search(q, m, new AbortController().signal) as never)
+    const searxng = makeEngine('searxng', (q, m) => real.search(q, m, new AbortController().signal) as never, () => real.isLocal())
     const ddg = makeEngine('ddg')
     const provider = makeProvider(['searxng', 'ddg'], new Map([['searxng', searxng as never], ['ddg', ddg as never]]))
 
@@ -102,6 +102,23 @@ describe('SearXNG fast fail (closed port)', () => {
 
   it('reports the default endpoint', () => {
     expect(SEARXNG_DEFAULT_ENDPOINT).toBe('http://localhost:8080')
+  })
+
+  it('a loopback engine gets the short cooldown, so it is back in seconds', async () => {
+    // Регрессия: после одного сбоя SearXNG выпадал из цепочки на 30 с → 1 ч,
+    // и поиск шёл только через ddg/bing (те отвечают bot challenge).
+    const local = makeEngine('searxng', async () => { throw new Error('fetch failed') }, () => true)
+    const ddg = makeEngine('ddg')
+    const provider = makeProvider(
+      ['searxng', 'ddg'],
+      new Map([['searxng', local as never], ['ddg', ddg as never]]),
+      600_000,
+    )
+
+    await provider.search(QUERY)
+    const rows = provider.diagnostics()
+    expect(rows.find(r => r.id === 'searxng')?.remainingMs).toBe(1_000)
+    expect(rows.find(r => r.id === 'ddg')?.available).toBe(true)
   })
 })
 

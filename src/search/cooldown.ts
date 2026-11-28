@@ -3,8 +3,19 @@
  * skipped for `baseMs * 2^(consecutiveFailures - 1)` (capped at `maxMs`); a
  * success resets the counter. Keeps the router from hammering a blocked or
  * down engine on every search.
+ *
+ * Self-hosted engines (SearXNG, Ollama) fail differently: a refused
+ * connection usually means "restarting, back in a second", and hiding them for
+ * the public backoff window pushed real traffic onto ddg/bing, which answer
+ * with bot challenges. They get `LOCAL_*` budgets instead — the router passes
+ * the flag from `SearchEngine.isLocal()`.
  * @module @agents-web-search/core/search/cooldown
  */
+
+/** Base cooldown for a loopback engine after the first failure (ms). */
+const LOCAL_BASE_MS = 1_000
+/** Cooldown cap for a loopback engine (ms). */
+const LOCAL_MAX_MS = 5_000
 
 export interface EngineCooldownOptions {
   /** Base cooldown after the first failure (ms). */
@@ -35,13 +46,15 @@ export class EngineCooldown {
     return (this.options.now ?? Date.now)() < state.until
   }
 
-  /** Record a failure and extend the cooldown (exponential backoff). */
-  recordFailure(engineId: string): void {
+  /** Record a failure and extend the cooldown (exponential backoff). Local
+   * (loopback) engines use the short `LOCAL_*` budgets. */
+  recordFailure(engineId: string, local = false): void {
     const now = (this.options.now ?? Date.now)()
     const previous = this.states.get(engineId)
     const consecutive = (previous?.consecutive ?? 0) + 1
-    const delay = Math.min(this.options.baseMs * 2 ** (consecutive - 1), this.options.maxMs)
-    this.states.set(engineId, { until: now + delay, consecutive })
+    const base = local ? LOCAL_BASE_MS : this.options.baseMs
+    const cap = local ? LOCAL_MAX_MS : this.options.maxMs
+    this.states.set(engineId, { until: now + Math.min(base * 2 ** (consecutive - 1), cap), consecutive })
   }
 
   /** Record a success and clear the cooldown. */

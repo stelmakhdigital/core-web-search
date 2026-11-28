@@ -22,5 +22,7 @@ export declare class OllamaEngine implements SearchEngine {
     private endpoint;
     /** Cheap local check: the endpoint must parse as an absolute http(s) URL. */
     available(): boolean;
+    /** Ollama is a local service unless the endpoint points elsewhere. */
+    isLocal(): boolean;
     search(query: string, maxResults: number, signal: AbortSignal): Promise<EngineSearchResult>;
 }

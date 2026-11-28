@@ -8,7 +8,7 @@
 
 import { CoreError } from '../../errors.ts'
 import { HttpSearchClient } from '../http.ts'
-import { normalizeUrl } from '../url.ts'
+import { isLoopbackUrl, normalizeUrl } from '../url.ts'
 import type { SearchSource } from '../../types.ts'
 import type { EngineSearchResult, SearchEngine, SearchEngineDeps } from './types.ts'
 
@@ -49,6 +49,11 @@ export class OllamaEngine implements SearchEngine {
   /** Cheap local check: the endpoint must parse as an absolute http(s) URL. */
   available(): boolean {
     return URL.canParse(this.endpoint())
+  }
+
+  /** Ollama is a local service unless the endpoint points elsewhere. */
+  isLocal(): boolean {
+    return isLoopbackUrl(this.endpoint())
   }
 
   async search(query: string, maxResults: number, signal: AbortSignal): Promise<EngineSearchResult> {

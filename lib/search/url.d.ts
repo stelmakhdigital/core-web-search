@@ -1,5 +1,6 @@
 /**
- * URL normalization for cache keys and result de-duplication.
+ * URL normalization for cache keys and result de-duplication, plus the loopback
+ * predicate the router uses to tell a self-hosted engine from a public one.
  * @module @agents-web-search/core/search/url
  */
 /**
@@ -13,3 +14,12 @@
  * @returns the normalized URL string.
  */
 export declare function normalizeUrl(url: string): string;
+/**
+ * Whether a URL points at this very machine (loopback host). A self-hosted
+ * engine (SearXNG, Ollama) answers again seconds after a restart, so the
+ * router gives such an engine a short failure cooldown instead of the
+ * exponential backoff that protects rate-limited public engines.
+ * @param url - the endpoint to classify (unparseable input is not loopback).
+ * @returns true for `localhost`, `::1` and the whole `127.0.0.0/8` range.
+ */
+export declare function isLoopbackUrl(url: string): boolean;

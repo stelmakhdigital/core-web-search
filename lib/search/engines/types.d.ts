@@ -45,6 +45,13 @@ export interface SearchEngine {
      */
     available(): boolean;
     /**
+     * Whether the engine talks to this machine (a loopback endpoint). The router
+     * shortens this engine's failure cooldown: a restarted local instance answers
+     * again in seconds, while the exponential backoff exists for rate-limited
+     * public engines. Optional — engines without it are treated as remote.
+     */
+    isLocal?(): boolean;
+    /**
      * Run one search. The router always passes its deadline signal so engine
      * failures classify against it. Throws `CoreError` on failure.
      */

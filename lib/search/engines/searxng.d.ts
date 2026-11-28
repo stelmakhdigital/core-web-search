@@ -46,6 +46,8 @@ export declare class SearXNGEngine implements SearchEngine {
     constructor(options: SearXNGEngineOptions);
     /** Cheap local check: the endpoint must parse as an absolute URL. No network. */
     available(): boolean;
+    /** The default instance is self-hosted; a remote override is not. */
+    isLocal(): boolean;
     /** Query the SearXNG JSON API and map the results. */
     search(query: string, maxResults: number, signal: AbortSignal): Promise<EngineSearchResult>;
     private endpoint;

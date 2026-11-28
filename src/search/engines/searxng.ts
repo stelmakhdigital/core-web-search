@@ -18,6 +18,7 @@
 
 import { CoreError } from '../../errors.ts'
 import { dedupeSources, serpStatusErrors, HttpSearchClient } from '../http.ts'
+import { isLoopbackUrl } from '../url.ts'
 import type { EngineSearchResult, SearchEngine } from './types.ts'
 
 /** Engine options. */
@@ -66,6 +67,11 @@ export class SearXNGEngine implements SearchEngine {
   /** Cheap local check: the endpoint must parse as an absolute URL. No network. */
   available(): boolean {
     return URL.canParse(this.endpoint())
+  }
+
+  /** The default instance is self-hosted; a remote override is not. */
+  isLocal(): boolean {
+    return isLoopbackUrl(this.endpoint())
   }
 
   /** Query the SearXNG JSON API and map the results. */
