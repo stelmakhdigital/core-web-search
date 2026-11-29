@@ -117,7 +117,13 @@ describe('SearXNG fast fail (closed port)', () => {
 
     await provider.search(QUERY)
     const rows = provider.diagnostics()
-    expect(rows.find(r => r.id === 'searxng')?.remainingMs).toBe(1_000)
+    // Точное равенство здесь ловит флэйки: remainingMs снимается на реальном
+    // Date.now() после раунда поиска, и за пару миллисекунд остаётся 999.
+    // Смысл регрессии — что локальный движок получил короткий бюджет (~1 с),
+    // а не публичный (тут он дал бы 4000) и не «вообще без кулдауна».
+    const remaining = rows.find(r => r.id === 'searxng')?.remainingMs ?? 0
+    expect(remaining).toBeGreaterThan(900)
+    expect(remaining).toBeLessThanOrEqual(1_000)
     expect(rows.find(r => r.id === 'ddg')?.available).toBe(true)
   })
 })
