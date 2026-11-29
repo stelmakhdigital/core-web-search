@@ -24,6 +24,9 @@ const mock = vi.hoisted(() => {
     childUrl: 'https://iframe.example.com',
     evaluateResult: null as unknown,
     evaluateError: undefined as Error | undefined,
+    evaluateErrorsOnce: [] as Error[],
+    evaluateCalls: 0,
+    urlQueue: [] as string[],
     screenshotBuffer: Buffer.from('fake-png'),
     screenshotError: undefined as Error | undefined,
     executablePath: () => '/fake/chromium' as string | (() => string),
@@ -66,7 +69,11 @@ const mock = vi.hoisted(() => {
   }
 
   const page = {
-    url: () => state.url,
+    url: () => {
+      const queued = state.urlQueue.shift()
+      if (queued !== undefined) state.url = queued
+      return state.url
+    },
     title: async () => state.title,
     frames: () => [mainFrame, childFrame],
     mainFrame: () => mainFrame,
@@ -76,6 +83,9 @@ const mock = vi.hoisted(() => {
       state.url = state.gotoFinalUrl ?? target
     },
     evaluate: async (): Promise<unknown> => {
+      state.evaluateCalls += 1
+      const once = state.evaluateErrorsOnce.shift()
+      if (once !== undefined) throw once
       if (state.evaluateError !== undefined) throw state.evaluateError
       return state.evaluateResult
     },
@@ -246,6 +256,39 @@ describe('PlaywrightProvider session (mocked playwright)', () => {
     await expectCode(session.evaluate('x'), 'BROWSER_TIMEOUT')
     mock.state.evaluateError = new Error('something else failed')
     await expectCode(session.evaluate('x'), 'BROWSER_ACTION_FAILED')
+  })
+
+  it('retries evaluate once when a client-side navigation destroyed the context', async () => {
+    const session = await openSession()
+    await session.navigate('https://example.com/')
+    mock.state.evaluateErrorsOnce = [new Error('page.evaluate: Execution context was destroyed, most likely because of a navigation.')]
+    mock.state.evaluateResult = { ready: true }
+    mock.state.evaluateCalls = 0
+    expect(await session.evaluate('document.readyState')).toEqual({ ready: true })
+    expect(mock.state.evaluateCalls).toBe(2)
+  })
+
+  it('does not retry an ordinary evaluate failure', async () => {
+    const session = await openSession()
+    await session.navigate('https://example.com/')
+    mock.state.evaluateError = new Error('page.evaluate: ReferenceError: x is not defined')
+    mock.state.evaluateCalls = 0
+    await expectCode(session.evaluate('x'), 'BROWSER_ACTION_FAILED')
+    expect(mock.state.evaluateCalls).toBe(1)
+  })
+
+  it('settles the URL after a post-load client-side redirect (public → private blocked)', async () => {
+    mock.state.urlQueue = ['http://169.254.169.254/latest/meta-data']
+    const session = await openSession()
+    await expectCode(session.navigate('https://example.com/'), 'BROWSER_SSRF_BLOCKED')
+    expect(mock.gotos).toEqual(['https://example.com/'])
+  })
+
+  it('navigate returns the settled URL of a post-load client-side redirect', async () => {
+    mock.state.urlQueue = ['https://example.com/cart?__rr=1']
+    const session = await openSession()
+    const result = await session.navigate('https://example.com/')
+    expect(result.url).toBe('https://example.com/cart?__rr=1')
   })
 
   it('captures screenshots (page and fullPage)', async () => {

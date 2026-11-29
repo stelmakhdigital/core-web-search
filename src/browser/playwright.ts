@@ -85,6 +85,12 @@ export async function assertPublicNavigation(url: string, allowPrivate: boolean)
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_MAX_TEXT_LENGTH = 20_000
 const DEFAULT_MAX_ELEMENTS = 200
+/** Post-`goto` URL settle: poll interval, consecutive-unchanged ticks, total budget. */
+const SETTLE_TICK_MS = 100
+const SETTLE_QUIET_TICKS = 2
+const SETTLE_MAX_MS = 1_500
+/** Delay before the single retry of an evaluate that lost a navigation race. */
+const EVALUATE_RETRY_DELAY_MS = 250
 
 /**
  * Launch hardening applied by default: removes the `navigator.webdriver`
@@ -380,14 +386,35 @@ class PlaywrightSession implements BrowserSession {
     } catch (error) {
       throw classifyPlaywrightError(error, 'navigate')
     }
-    // Playwright follows redirects internally, so re-check the FINAL url: a
-    // public URL that 302s to a private target is reported as blocked.
-    const finalUrl = this.page.url()
+    // Re-check the FINAL url: a public URL that 302s (Playwright follows
+    // redirects internally) or client-side redirects to a private target is
+    // reported as blocked. The URL is settled first — see `settleUrl`.
+    const finalUrl = await this.settleUrl()
     if (finalUrl.length > 0 && finalUrl !== 'about:blank') {
       await assertPublicNavigation(finalUrl, this.allowPrivateNetworks)
     }
     const title = await this.page.title().catch(() => undefined)
     return { url: finalUrl, ...(title !== undefined ? { title } : {}) }
+  }
+
+  /**
+   * `goto` resolves at `load`, but some sites fire a client-side redirect
+   * right after it (e.g. wildberries.ru rewrites its own URL with `&__rr=1`):
+   * the next tool call then landed in a document being torn down —
+   * "Execution context was destroyed". Poll `page.url()` until it stops
+   * changing (a stable page adds ~2 quiet ticks), capped by SETTLE_MAX_MS.
+   */
+  private async settleUrl(): Promise<string> {
+    let url = this.page.url()
+    const deadline = Date.now() + SETTLE_MAX_MS
+    let quietTicks = 0
+    while (quietTicks < SETTLE_QUIET_TICKS && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_TICK_MS))
+      const next = this.page.url()
+      quietTicks = next === url ? quietTicks + 1 : 0
+      url = next
+    }
+    return url
   }
 
   async snapshot(options: BrowserSnapshotOptions = {}, signal?: AbortSignal): Promise<BrowserSnapshot> {
@@ -455,10 +482,19 @@ class PlaywrightSession implements BrowserSession {
 
   async evaluate(expression: string, signal?: AbortSignal): Promise<unknown> {
     this.ensureOpen(signal)
-    try {
-      return await this.page.evaluate(expression)
-    } catch (error) {
-      throw classifyPlaywrightError(error, 'evaluate')
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await this.page.evaluate(expression)
+      } catch (error) {
+        // A redirect that fired mid-call tears the context down; the retry
+        // lands after it settles. One retry only — a genuinely broken page
+        // still surfaces as a normal action failure.
+        if (attempt === 0 && isNavigationRace(error)) {
+          await new Promise((resolve) => setTimeout(resolve, EVALUATE_RETRY_DELAY_MS))
+          continue
+        }
+        throw classifyPlaywrightError(error, 'evaluate')
+      }
     }
   }
 
@@ -515,6 +551,15 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal !== undefined && signal.aborted) {
     throw new CoreError('the browser action was aborted', BROWSER_CODES.ABORTED)
   }
+}
+
+/**
+ * Playwright errors meaning the document/frame was swapped mid-call (a
+ * client-side navigation won the race) — retryable, unlike real action errors.
+ */
+function isNavigationRace(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /execution context was destroyed|frame was (?:removed|detached)/i.test(message)
 }
 
 /** Classify a Playwright failure into a `CoreError`. */
