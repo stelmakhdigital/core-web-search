@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { reciprocalRankFuse } from '../src/search/rrf.ts'
 import { EngineCooldown } from '../src/search/cooldown.ts'
 import { RateLimiter } from '../src/search/rate-limit.ts'
-import { normalizeUrl, isLoopbackUrl } from '../src/search/url.ts'
+import { normalizeUrl, isLoopbackUrl, isOpenableResultUrl } from '../src/search/url.ts'
+import { parseDuckDuckGoSerp } from '../src/search/serpparse.ts'
+import { parseBingSerp } from '../src/search/bingparse.ts'
 
 describe('reciprocalRankFuse (RRF)', () => {
   it('ranks consensus documents above single-engine ones', () => {
@@ -192,5 +194,37 @@ describe('normalizeUrl (edge cases)', () => {
   it('lowercases the host, strips hash and all tracking prefixes', () => {
     expect(normalizeUrl('HTTPS://Example.COM/a?FBCLID=z&gclid=g&mc_cid=c&mc_eid=e&ref=r&source=s&utm_campaign=x#h'))
       .toBe('https://example.com/a')
+  })
+})
+
+describe('isOpenableResultUrl (битые редиректы SERP)', () => {
+  it('принимает абсолюные http(s) с хостом', () => {
+    expect(isOpenableResultUrl('https://example.com/a')).toBe(true)
+    expect(isOpenableResultUrl('http://127.0.0.1:8719/search')).toBe(true)
+  })
+
+  it('отвергает ссылку без хоста (формы, которые WHATWG парсер считает валидными)', () => {
+    expect(isOpenableResultUrl('http:///go/v1/AaNa090')).toBe(false)
+    expect(isOpenableResultUrl('https:///a')).toBe(false)
+    expect(isOpenableResultUrl('http://')).toBe(false)
+    expect(isOpenableResultUrl('//duckduckgo.com/l/?uddg=x')).toBe(false)
+    expect(isOpenableResultUrl('/l/?uddg=x')).toBe(false)
+    expect(isOpenableResultUrl('javascript:alert(1)')).toBe(false)
+    expect(isOpenableResultUrl('')).toBe(false)
+  })
+})
+
+describe('парсеры SERP не отдают неоткрываемые ссылки', () => {
+  it('DuckDuckGo: валидный uddg проходит, редирект без хоста и относительная ссылка — нет', () => {
+    const html = `<div class="result"><h2><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Freal.example%2Fpage&rut=abc">Real</a></h2><div class="result__snippet">ok</div></div>
+<div class="result"><h2><a class="result__a" href="http:///go/v1/AaNa090">Broken</a></h2><div class="result__snippet">x</div></div>
+<div class="result"><h2><a class="result__a" href="/l/?uddg=%2F%2Fbroken.example%2F">Relative</a></h2></div>`
+    expect(parseDuckDuckGoSerp(html).map((r) => r.url)).toEqual(['https://real.example/page'])
+  })
+
+  it('Bing: ссылка без хоста отбрасывается, обычная остаётся', () => {
+    const html = `<li class="b_algo"><h2><a href="http:///go/v1/AaNa090">Broken</a></h2><div class="b_caption"><p>x</p></div></li>
+<li class="b_algo"><h2><a href="https://real.example/x">Real</a></h2><div class="b_caption"><p>ok</p></div></li>`
+    expect(parseBingSerp(html).map((r) => r.url)).toEqual(['https://real.example/x'])
   })
 })

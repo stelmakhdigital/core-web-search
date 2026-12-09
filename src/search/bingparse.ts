@@ -7,6 +7,7 @@
  */
 
 import * as cheerio from 'cheerio'
+import { isOpenableResultUrl } from './url.ts'
 
 /** One parsed Bing organic result. */
 export interface BingSerpResult {
@@ -16,16 +17,6 @@ export interface BingSerpResult {
   title: string
   /** Result snippet (may be empty). */
   snippet: string
-}
-
-/** True for an absolute http(s) URL. */
-function isHttpUrl(value: string): boolean {
-  if (!value.startsWith('http://') && !value.startsWith('https://')) return false
-  try {
-    return URL.canParse(value)
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -41,7 +32,7 @@ export function parseBingSerp(html: string): BingSerpResult[] {
     const $title = $el.find('h2 a').first()
     const href = $title.attr('href')
     const title = $title.text().trim()
-    if (href === undefined || !isHttpUrl(href) || title.length === 0) return
+    if (href === undefined || !isOpenableResultUrl(href) || title.length === 0) return
     const snippet = $el.find('.b_caption p, .b_caption').first().text().replace(/\s+/g, ' ').trim()
     results.push({ url: href, title, snippet })
   })

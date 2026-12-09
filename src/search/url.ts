@@ -35,6 +35,29 @@ export function normalizeUrl(url: string): string {
 }
 
 /**
+ * Whether a result URL can actually be opened: absolute http(s) with a real
+ * authority. SERP redirects come broken from time to time — DuckDuckGo has
+ * been seen emitting `http:///go/v1/<token>` with the authority dropped. Per
+ * WHATWG an empty authority is a parse failure for a special scheme, but the
+ * runtime parser silently REPAIRS it by taking the next path segment as the
+ * host (`http:///go/v1/x` reads as `http://go/v1/x`), so the raw string has to
+ * be checked before the parser is trusted. A source the user cannot open is
+ * worse than one result fewer.
+ * @param url - the candidate result URL.
+ * @returns true for http(s) URLs with a host.
+ */
+export function isOpenableResultUrl(url: string): boolean {
+  const trimmed = url.trim()
+  if (/^https?:\/\/([/?#]|$)/i.test(trimmed)) return false
+  try {
+    const parsed = new URL(trimmed)
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.length > 0
+  } catch {
+    return false
+  }
+}
+
+/**
  * Whether a URL points at this very machine (loopback host). A self-hosted
  * engine (SearXNG, Ollama) answers again seconds after a restart, so the
  * router gives such an engine a short failure cooldown instead of the

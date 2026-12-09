@@ -16,7 +16,7 @@ import type { WebStore } from '../store/index.ts'
 import { enrichSources, type EnrichOptions } from './enrich.ts'
 import { EngineCooldown } from './cooldown.ts'
 import { reciprocalRankFuse } from './rrf.ts'
-import { normalizeUrl } from './url.ts'
+import { isOpenableResultUrl, normalizeUrl } from './url.ts'
 import type { EngineSearchResult, SearchEngine } from './engines/types.ts'
 
 /** Stable id this provider registers under. */
@@ -270,11 +270,18 @@ export function searchCacheKey(query: string, engines: readonly string[], mode: 
   return `multi:${mode}:${[...engines].join(',')}:${limit}:${normalized}`
 }
 
-/** Drop duplicate URLs across the merged list (first occurrence wins). */
+/**
+ * Drop duplicate URLs across the merged list (first occurrence wins) and any
+ * source whose URL cannot be opened. The URL gate is the last line of defense
+ * for the engines that build `SearchSource`s themselves (provider APIs); it
+ * runs after routing, so an engine answering only with junk URLs still wins
+ * the round — the per-engine `dedupeSources` gate is what covers that.
+ */
 export function filterAndDedupe(sources: readonly SearchSource[]): SearchSource[] {
   const seen = new Set<string>()
   const result: SearchSource[] = []
   for (const source of sources) {
+    if (!isOpenableResultUrl(source.url)) continue
     const key = normalizeUrl(source.url)
     if (seen.has(key)) continue
     seen.add(key)

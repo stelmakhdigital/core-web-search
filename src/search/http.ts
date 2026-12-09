@@ -7,7 +7,7 @@
 import { CoreError } from '../errors.ts'
 import { timeoutOf } from '../timeout.ts'
 import { RateLimiter } from './rate-limit.ts'
-import { normalizeUrl } from './url.ts'
+import { isOpenableResultUrl, normalizeUrl } from './url.ts'
 import type { SearchSource } from '../types.ts'
 
 /**
@@ -140,13 +140,16 @@ export interface RawSearchResult {
 
 /**
  * Drop blocked domains and duplicate URLs (first occurrence wins), and map
- * the raw rows to `SearchSource` (empty titles/snippets omitted).
+ * the raw rows to `SearchSource` (empty titles/snippets omitted). Rows whose
+ * URL cannot be opened (host-less SERP redirects, relative links) are dropped
+ * here, at the raw-row boundary: keeping them would also count the engine as
+ * having answered and hide the fallback engine behind it.
  */
 export function dedupeSources(results: readonly RawSearchResult[], blockedDomains: readonly string[]): SearchSource[] {
   const seen = new Set<string>()
   const sources: SearchSource[] = []
   for (const result of results) {
-    if (result.url === undefined || result.url.length === 0) continue
+    if (result.url === undefined || !isOpenableResultUrl(result.url)) continue
     const key = normalizeUrl(result.url)
     if (seen.has(key)) continue
     if (isBlockedDomain(result.url, blockedDomains)) continue

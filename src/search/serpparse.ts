@@ -6,6 +6,7 @@
  */
 
 import * as cheerio from 'cheerio'
+import { isOpenableResultUrl } from './url.ts'
 
 /** One parsed search-engine result. */
 export interface SerpResult {
@@ -30,7 +31,7 @@ export function parseDuckDuckGoSerp(html: string): SerpResult[] {
     const $result = $(element)
     const $link = $result.find('a.result__a').first()
     const url = decodeDuckDuckGoHref($link.attr('href') ?? '')
-    if (!isHttpUrl(url)) return
+    if (!isOpenableResultUrl(url)) return
     const title = $link.text().replace(/\s+/g, ' ').trim()
     const snippet = $result.find('.result__snippet').first().text().replace(/\s+/g, ' ').trim()
     if (title.length === 0 && snippet.length === 0) return
@@ -61,16 +62,6 @@ export function decodeDuckDuckGoHref(href: string): string {
   }
   if (trimmed.startsWith('//')) return `https:${trimmed}`
   return trimmed
-}
-
-/** True for an absolute http(s) URL (the only scheme results may carry). */
-export function isHttpUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-  } catch {
-    return false
-  }
 }
 
 /**

@@ -3,7 +3,7 @@ import { createServer, type AddressInfo } from 'node:net'
 
 import { CoreError } from '../src/errors.ts'
 import type { SearchRequest, SearchResult, SearchSource } from '../src/types.ts'
-import { MULTI_SEARCH_PROVIDER_ID, MultiSearchProvider, searchCacheKey } from '../src/search/provider.ts'
+import { MULTI_SEARCH_PROVIDER_ID, MultiSearchProvider, searchCacheKey, filterAndDedupe } from '../src/search/provider.ts'
 import { SearXNGEngine, SEARXNG_DEFAULT_ENDPOINT } from '../src/search/engines/searxng.ts'
 import { HttpSearchClient, dedupeSources, isBlockedDomain } from '../src/search/http.ts'
 import type { WebStore } from '../src/store/index.ts'
@@ -185,6 +185,14 @@ describe('shared dedupe helpers', () => {
       { url: 'https://a.example/?utm_source=x', title: 'A', snippet: 'first' },
       { url: 'https://c.example/' },
     ])
+  })
+
+  it('dedupeSources и filterAndDedupe режут редирект без хоста (http:///go/v1/…)', () => {
+    const junk = 'http:///go/v1/AaNa090'
+    const rows = [{ url: junk, title: 'Junk' }, { url: 'https://ok.example/', title: 'OK' }]
+    expect(dedupeSources(rows, []).map((s) => s.url)).toEqual(['https://ok.example/'])
+    expect(filterAndDedupe([{ url: junk, title: 'Junk' }, { url: 'https://ok.example/' }]).map((s) => s.url))
+      .toEqual(['https://ok.example/'])
   })
 
   it('isBlockedDomain matches suffixes and treats garbage as blocked', () => {
