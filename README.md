@@ -180,8 +180,8 @@ Built-in web-пакеты DSH (id `http`/`deepseek`/…) сосуществую�
 (сам клонирует в каталог установки и делает `npm install`):
 
 ```sh
-pi install https://github.com/stelmakhdigital/agents-web-search.git@v1.4.19   # user scope
-pi install -l https://github.com/stelmakhdigital/agents-web-search.git@v1.4.19  # project scope
+pi install https://github.com/stelmakhdigital/agents-web-search.git@v1.4.20   # user scope
+pi install -l https://github.com/stelmakhdigital/agents-web-search.git@v1.4.20  # project scope
 pi list                                    # проверка
 # обновление: pi update (для зафиксированного ref — fetch origin <ref>)
 ```
