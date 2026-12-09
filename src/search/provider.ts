@@ -89,10 +89,14 @@ export class MultiSearchProvider {
     const cached = await this.options.store.readSearch(cacheKey).catch(() => undefined)
     if (cached !== undefined && Date.now() - cached.createdAt < this.options.searchCacheTtlMs) {
       // The store is type-agnostic (`sources` is opaque JSON); the recorded
-      // rows always came from this provider's own `SearchSource[]`.
-      this.options.logger?.info('web-search: cache hit', { query, sources: (cached.sources as readonly unknown[]).length, latencyMs: Date.now() - startedAt })
+      // rows always came from this provider's own `SearchSource[]` — but they
+      // were validated by the rules of THEIR write time, so the gate runs on
+      // read as well: rows cached before a URL rule existed (host-less SERP
+      // redirects) would otherwise keep reaching the model until the TTL.
+      const cachedSources = filterAndDedupe(cached.sources as readonly SearchSource[])
+      this.options.logger?.info('web-search: cache hit', { query, sources: cachedSources.length, latencyMs: Date.now() - startedAt })
       return cloneSearchResult({
-        sources: cached.sources as readonly SearchSource[],
+        sources: cachedSources,
         ...cached.content !== undefined ? { content: cached.content } : {},
         truncated: cached.truncated,
         fromCache: true,
@@ -195,7 +199,11 @@ export class MultiSearchProvider {
       try {
         const result = await engine.search(query, maxResults, signal)
         this.cooldown.recordSuccess(id)
-        if (result.sources.length > 0) return result
+        // Filtered per engine, before the "answered" check: an API engine that
+        // answers ONLY with unopenable URLs must not win the round and hide the
+        // engines behind it.
+        const sources = usableSources(result.sources)
+        if (sources.length > 0) return { ...result, sources }
         errors.push(`${id}: no results`)
       } catch (error: unknown) {
         if (signal.aborted) throw toWebError(error, 'web search aborted')
@@ -222,7 +230,8 @@ export class MultiSearchProvider {
       if (id === undefined) return
       if (outcome.status === 'fulfilled') {
         this.cooldown.recordSuccess(id)
-        if (outcome.value.sources.length > 0) lists.push([...outcome.value.sources])
+        const sources = usableSources(outcome.value.sources)
+        if (sources.length > 0) lists.push(sources)
         else errors.push(`${id}: no results`)
       } else {
         if (signal.aborted) throw toWebError(outcome.reason, 'web search aborted')
@@ -288,6 +297,15 @@ export function filterAndDedupe(sources: readonly SearchSource[]): SearchSource[
     result.push({ ...source })
   }
   return result
+}
+
+/**
+ * Engine rows whose URL can be opened. Provider-API engines map raw JSON
+ * fields (and LLM-produced citations) straight into `SearchSource`, so the
+ * per-engine gate lives here rather than in every engine file.
+ */
+function usableSources(sources: readonly SearchSource[]): SearchSource[] {
+  return sources.filter((source) => isOpenableResultUrl(source.url))
 }
 
 /** Translate an unknown thrown value into a `CoreError`. */

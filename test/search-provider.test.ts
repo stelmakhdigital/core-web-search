@@ -33,10 +33,10 @@ function makeStore(): WebStore {
   } as unknown as WebStore
 }
 
-function makeProvider(engineIds: readonly string[], engineById: Map<string, ReturnType<typeof makeEngine>>, cooldownBaseMs = 1000) {
+function makeProvider(engineIds: readonly string[], engineById: Map<string, ReturnType<typeof makeEngine>>, cooldownBaseMs = 1000, mode: 'fallback' | 'fuse' = 'fallback') {
   return new MultiSearchProvider({
     engines: engineIds,
-    mode: 'fallback',
+    mode,
     defaultMaxResults: 5,
     store: makeStore(),
     engineById: engineById as never,
@@ -323,5 +323,59 @@ describe('search cache key includes maxResults', () => {
     const wider = await provider.search({ query: 'hello world', maxResults: 20 })
     expect(wider.fromCache).toBeUndefined()
     expect(engine.search).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('неоткрываемые ссылки в ответах движков', () => {
+  const JUNK = 'http:///go/v1/AaNa090'
+
+  it('fallback: движок, ответивший только мусором, не выигрывает раунд', async () => {
+    const junk = makeEngine('junk', async () => ({ sources: [{ url: JUNK, title: 'Junk' }] }))
+    const good = makeEngine('good', async () => ({ sources: [{ url: 'https://good.example/', title: 'Good' }] }))
+    const provider = makeProvider(['junk', 'good'], new Map([['junk', junk], ['good', good]]))
+    const result = await provider.search({ query: 'q', maxResults: 5 })
+    expect(result.sources.map((source) => source.url)).toEqual(['https://good.example/'])
+    expect(good.search).toHaveBeenCalledTimes(1)
+  })
+
+  it('fuse: мусорный движок не попадает в слияние, хороший остаётся', async () => {
+    const junk = makeEngine('junk', async () => ({ sources: [{ url: JUNK, title: 'Junk' }] }))
+    const good = makeEngine('good', async () => ({ sources: [{ url: 'https://good.example/', title: 'Good' }] }))
+    const provider = makeProvider(['junk', 'good'], new Map([['junk', junk], ['good', good]]), 1000, 'fuse')
+    const result = await provider.search({ query: 'q', maxResults: 5 })
+    expect(result.sources.map((source) => source.url)).toEqual(['https://good.example/'])
+  })
+
+  it('кэш-хит не отдаёт ссылки, ставшие неоткрываемыми (строки, записанные до правила)', async () => {
+    const key = searchCacheKey('old query', ['a'], 'fallback', 5)
+    const rows = new Map<string, unknown>([[key, {
+      id: 7,
+      createdAt: Date.now(),
+      truncated: false,
+      sources: [{ url: JUNK, title: 'Junk' }, { url: 'https://good.example/', title: 'Good' }],
+    }]])
+    const store = {
+      readSearch: async (cacheKey: string) => rows.get(cacheKey) as never,
+      recordSearch: async () => 1,
+    } as unknown as WebStore
+    const provider = new MultiSearchProvider({
+      engines: ['a'],
+      mode: 'fallback',
+      defaultMaxResults: 5,
+      store,
+      engineById: new Map() as never,
+      enrich: false,
+      enrichFetchLimit: 0,
+      enrichKeep: 0,
+      searchCacheTtlMs: 60_000,
+      pageCacheTtlMs: 1000,
+      timeoutMs: 10_000,
+      cooldownBaseMs: 1000,
+      cooldownMaxMs: 4000,
+      enrichOptions: {} as never,
+    })
+    const hit = await provider.search({ query: 'old query', maxResults: 5 })
+    expect(hit.fromCache).toBe(true)
+    expect(hit.sources.map((source) => source.url)).toEqual(['https://good.example/'])
   })
 })
