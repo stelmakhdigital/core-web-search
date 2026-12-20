@@ -180,6 +180,27 @@ describe('PlaywrightProvider session (mocked playwright)', () => {
     expect(launch.channel).toBeUndefined()
   })
 
+  it('auth profile: open() with no explicit name uses the first configured authProfiles entry', async () => {
+    const provider = new PlaywrightProvider({ headless: true, authProfiles: { work: '/tmp/work.json' } })
+    await provider.open({}, undefined)
+    const ctx = mock.state.contextOptions as Record<string, unknown>
+    expect(ctx.storageState).toBe('/tmp/work.json')
+  })
+
+  it('auth profile: an explicit authProfile still wins over the default entry', async () => {
+    const provider = new PlaywrightProvider({ headless: true, authProfiles: { work: '/tmp/work.json', home: '/tmp/home.json' } })
+    await provider.open({ authProfile: 'home' }, undefined)
+    const ctx = mock.state.contextOptions as Record<string, unknown>
+    expect(ctx.storageState).toBe('/tmp/home.json')
+  })
+
+  it('auth profile: no authProfiles configured leaves storageState unset', async () => {
+    const provider = new PlaywrightProvider({ headless: true })
+    await provider.open({}, undefined)
+    const ctx = mock.state.contextOptions as Record<string, unknown>
+    expect(ctx.storageState).toBeUndefined()
+  })
+
   it('full-Chromium launch failure falls back to the shell before giving up', async () => {
     mock.state.launchError = new Error('Executable does not exist, run playwright install')
     await expect(openSession()).rejects.toThrow()

@@ -342,6 +342,11 @@ export class PlaywrightProvider implements CoreBrowserProvider {
   }
 
   private resolveStorageState(profileName: string | undefined): string | undefined {
+    // browser_open does not pass an auth profile (openOptions is `{}`), so a
+    // configured `browser.authProfiles` entry is otherwise unreachable. When no
+    // profile is named, use the first configured one; with none configured,
+    // `Object.keys(...)[0]` is undefined and we fall through to no storageState.
+    profileName ??= Object.keys(this.authProfiles)[0]
     if (profileName === undefined) return undefined
     const path = this.authProfiles[profileName]
     if (path === undefined) {
